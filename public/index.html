@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f5ee" />
+    <meta
+      name="description"
+      content="Transfer your Spotify playlists to YouTube Music, with saved progress for large libraries."
+    />
+    <title>BeatTransfer — Playlist transfer</title>
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell header-inner">
+        <a href="#transfer" class="brand"><img src="/favicon.svg" alt="" />BeatTransfer</a>
+        <nav aria-label="Main navigation">
+          <a class="nav-item" href="#transfer" id="nav-transfer">Transfer</a
+          ><a class="nav-item" href="#history" id="nav-history">History</a
+          ><span class="nav-rule"></span
+          ><button class="help" data-action="help" aria-label="Help">?</button>
+        </nav>
+      </div>
+    </header>
+    <main class="shell">
+      <section class="hero">
+        <div>
+          <h1 id="headline">Playlist<br />transfer<span>.</span></h1>
+          <p id="summary">Move your playlists from Spotify to YouTube Music.</p>
+        </div>
+        <img class="mixtapes" src="/mixtapes.webp" alt="" width="720" height="310" />
+      </section>
+      <p id="notice" role="status" hidden></p>
+      <section id="workspace" class="workspace" aria-label="Transfer workspace">
+        <div class="inside">Loading workspace…</div>
+      </section>
+    </main>
+    <footer class="shell">
+      <a href="#transfer" class="brand"><img src="/favicon.svg" alt="" />BeatTransfer</a
+      ><span>Spotify <b>→</b> YouTube Music</span>
+    </footer>
+    <dialog id="dialog" aria-labelledby="dialog-title">
+      <div class="dialog-head">
+        <h2 id="dialog-title"></h2>
+        <button data-action="close" aria-label="Close dialog" class="close">×</button>
+      </div>
+      <div id="dialog-body"></div>
+    </dialog>
+  </body>
+</html>
