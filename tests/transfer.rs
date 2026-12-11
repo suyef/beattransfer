@@ -1,9 +1,9 @@
-use beattransfer::providers::{match_video, Problem};
+use beattransfer::providers::{Problem, match_video};
 use beattransfer::store::Db;
-use beattransfer::transfer::{advance, Job, Service};
-use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use beattransfer::transfer::{Job, Service, advance};
+use serde_json::{Value, json};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 struct Part {
     id: String,
@@ -28,7 +28,11 @@ struct Fixture {
 }
 
 fn fixture(count: i64) -> Fixture {
-    Fixture { count, capacity: usize::MAX, ..Fixture::default() }
+    Fixture {
+        count,
+        capacity: usize::MAX,
+        ..Fixture::default()
+    }
 }
 
 impl Fixture {
@@ -58,7 +62,11 @@ impl Fixture {
             }
             ("playlists", Some(b)) => {
                 let id = format!("part{}", parts.len() + 1);
-                parts.push(Part { id: id.clone(), snippet: b["snippet"].clone(), tracks: vec![] });
+                parts.push(Part {
+                    id: id.clone(),
+                    snippet: b["snippet"].clone(),
+                    tracks: vec![],
+                });
                 Ok(json!({"id": id}))
             }
             ("playlists", None) if q["mine"] == true => {
@@ -75,7 +83,13 @@ impl Fixture {
             }
             ("playlistItems", None) => {
                 let p = &parts[find(&parts, &q["playlistId"])];
-                let hits: Vec<Value> = p.tracks.iter().enumerate().filter(|(_, v)| **v == q["videoId"]).map(|(i, _)| json!({"snippet": {"position": i}})).collect();
+                let hits: Vec<Value> = p
+                    .tracks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| **v == q["videoId"])
+                    .map(|(i, _)| json!({"snippet": {"position": i}}))
+                    .collect();
                 Ok(json!({"items": hits}))
             }
             _ => panic!("Unexpected call {path}"),
@@ -114,7 +128,9 @@ fn seed(db: &Db) {
 }
 
 fn job(db: &Db) -> Job {
-    db.get(&format!("SELECT {} FROM jobs WHERE id='job'", Job::COLUMNS), [], Job::from_row).unwrap().unwrap()
+    db.get(&format!("SELECT {} FROM jobs WHERE id='job'", Job::COLUMNS), [], Job::from_row)
+        .unwrap()
+        .unwrap()
 }
 
 async fn finish(db: &Db, service: &Fixture) -> Result<Job, Problem> {
@@ -130,7 +146,10 @@ async fn finish(db: &Db, service: &Fixture) -> Result<Job, Problem> {
 async fn ten_thousand_and_one_entries_keep_order_and_duplicates_across_pages_and_parts() {
     let db = Db::open(":memory:").unwrap();
     seed(&db);
-    let service = Fixture { capacity: 5000, ..fixture(10_001) };
+    let service = Fixture {
+        capacity: 5000,
+        ..fixture(10_001)
+    };
     let j = finish(&db, &service).await.unwrap();
     assert_eq!((j.added, j.skipped), (10_001, 0));
     assert_eq!(service.offsets.lock().unwrap().len(), 201);
@@ -148,7 +167,10 @@ async fn a_restart_recovers_lost_write_responses_including_a_repeated_video() {
     let path = path.to_str().unwrap();
     let mut db = Db::open(path).unwrap();
     seed(&db);
-    let service = Fixture { lose_writes: true, ..fixture(4) };
+    let service = Fixture {
+        lose_writes: true,
+        ..fixture(4)
+    };
     for _ in 0..2 {
         assert_eq!(finish(&db, &service).await.unwrap_err().message, "lost response");
         drop(db);
@@ -187,7 +209,10 @@ async fn empty_playlists_and_unsupported_entries_complete_with_accurate_counts()
             {"item": {"name": "Talk", "type": "episode"}},
             {"item": {"name": "Unknown", "type": "track", "artists": []}},
         ]);
-        let service = Fixture { items: (count > 0).then_some(items), ..fixture(count) };
+        let service = Fixture {
+            items: (count > 0).then_some(items),
+            ..fixture(count)
+        };
         let j = finish(&db, &service).await.unwrap();
         assert_eq!((j.skipped, j.added), (count, 0));
         assert_eq!(service.parts.lock().unwrap().len(), 1);
@@ -198,7 +223,11 @@ async fn empty_playlists_and_unsupported_entries_complete_with_accurate_counts()
 fn matching_requires_artist_and_title_and_favors_original_music_recordings() {
     let hit = |id: &str, title: &str, channel: &str| json!({"id": {"videoId": id}, "snippet": {"title": title, "channelTitle": channel}});
     let artists = [json!("Example")];
-    let hits = [hit("wrong", "Echo", "Unrelated"), hit("cover", "Echo cover", "Example"), hit("ok", "Echo", "Example - Topic")];
+    let hits = [
+        hit("wrong", "Echo", "Unrelated"),
+        hit("cover", "Echo cover", "Example"),
+        hit("ok", "Echo", "Example - Topic"),
+    ];
     assert_eq!(match_video("Écho", &artists, &hits).as_deref(), Some("ok"));
     assert_eq!(match_video("Écho", &artists, &[hit("wrong", "Something else", "Example")]), None);
 }

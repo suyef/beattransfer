@@ -1,12 +1,12 @@
 use crate::App;
 use base64::Engine;
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock};
-use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 pub struct Provider {
     pub env: &'static str,
@@ -47,13 +47,26 @@ pub struct Problem {
 
 impl Problem {
     pub fn new(message: impl Into<String>, status: u16) -> Problem {
-        Problem { message: message.into(), status, reason: String::new(), wait: 0, known: true }
+        Problem {
+            message: message.into(),
+            status,
+            reason: String::new(),
+            wait: 0,
+            known: true,
+        }
     }
     pub fn retry(message: &str, status: u16, reason: &str, wait: i64) -> Problem {
-        Problem { reason: reason.into(), wait, ..Problem::new(message, status) }
+        Problem {
+            reason: reason.into(),
+            wait,
+            ..Problem::new(message, status)
+        }
     }
     pub fn unexpected() -> Problem {
-        Problem { known: false, ..Problem::new("", 500) }
+        Problem {
+            known: false,
+            ..Problem::new("", 500)
+        }
     }
 }
 
@@ -126,13 +139,23 @@ fn text(v: &Value) -> Option<&str> {
 
 async fn request(http: &dyn Http, r: Request, service: &str) -> Result<Value, Problem> {
     let Some(res) = http.send(r).await else {
-        return Err(Problem::retry("The service could not be reached. Progress is saved.", 503, "network", 60_000));
+        return Err(Problem::retry(
+            "The service could not be reached. Progress is saved.",
+            503,
+            "network",
+            60_000,
+        ));
     };
     let ok = (200..300).contains(&res.status);
     let data: Value = match serde_json::from_slice(&res.body) {
         Ok(v) => v,
         Err(_) if ok => {
-            return Err(Problem::retry("The service returned an incomplete response. Progress is saved.", 503, "network", 60_000));
+            return Err(Problem::retry(
+                "The service returned an incomplete response. Progress is saved.",
+                503,
+                "network",
+                60_000,
+            ));
         }
         Err(_) => json!({}),
     };
@@ -140,7 +163,11 @@ async fn request(http: &dyn Http, r: Request, service: &str) -> Result<Value, Pr
         return Ok(data);
     }
     let e = &data["error"];
-    let reason = [&e["errors"][0]["reason"], &e["status"], e].into_iter().find_map(text).unwrap_or("").to_string();
+    let reason = [&e["errors"][0]["reason"], &e["status"], e]
+        .into_iter()
+        .find_map(text)
+        .unwrap_or("")
+        .to_string();
     if ["quotaExceeded", "dailyLimitExceeded"].contains(&reason.as_str()) {
         return Err(Problem::retry(
             "YouTube’s daily quota is used up. The transfer will resume after the reset.",
@@ -150,7 +177,11 @@ async fn request(http: &dyn Http, r: Request, service: &str) -> Result<Value, Pr
         ));
     }
     if res.status == 429 || ["rateLimitExceeded", "userRateLimitExceeded"].contains(&reason.as_str()) {
-        let after = res.retry_after.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| *v != 0.0).unwrap_or(60.0);
+        let after = res
+            .retry_after
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| *v != 0.0)
+            .unwrap_or(60.0);
         return Err(Problem::retry(
             "The service is limiting requests. The transfer will retry automatically.",
             429,
@@ -161,8 +192,13 @@ async fn request(http: &dyn Http, r: Request, service: &str) -> Result<Value, Pr
     if res.status >= 500 {
         return Err(Problem::retry("The service is temporarily unavailable.", 503, &reason, 60_000));
     }
-    let message = text(&e["message"]).or(text(&data["error_description"])).unwrap_or("The service declined this request.");
-    Err(Problem { reason, ..Problem::new(format!("{service} — {message}"), res.status) })
+    let message = text(&e["message"])
+        .or(text(&data["error_description"]))
+        .unwrap_or("The service declined this request.");
+    Err(Problem {
+        reason,
+        ..Problem::new(format!("{service} — {message}"), res.status)
+    })
 }
 
 pub struct Config {
@@ -183,7 +219,11 @@ pub struct Account {
 
 /// Query strings are JSON objects, as in the Node version: `{"limit": 50, "mine": true}`.
 fn query_pairs(q: &Value) -> Vec<(String, String)> {
-    q.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), String::from))).collect()
+    q.as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), String::from)))
+        .collect()
 }
 
 /// A browser session's view of both providers.
@@ -204,7 +244,11 @@ impl Services {
             Some((i, s)) => (i, s),
             None => (env("CLIENT_ID"), env("CLIENT_SECRET")),
         };
-        Ok(Config { client_id, client_secret, redirect_uri: format!("{}/auth/{p}/callback", self.app.origin) })
+        Ok(Config {
+            client_id,
+            client_secret,
+            redirect_uri: format!("{}/auth/{p}/callback", self.app.origin),
+        })
     }
 
     pub fn configured(&self, p: &str) -> Result<bool, Problem> {
@@ -263,12 +307,20 @@ impl Services {
             pairs.extend([("client_id", c.client_id.as_str()), ("client_secret", &c.client_secret)]);
         }
         let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish();
-        let r = Request { post: true, url: definition(p).token.into(), headers, body: Some(body) };
+        let r = Request {
+            post: true,
+            url: definition(p).token.into(),
+            headers,
+            body: Some(body),
+        };
         request(&*self.app.http, r, p).await
     }
 
     async fn call(&self, p: &str, path: &str, query: &Value, token: &str, body: Option<&Value>) -> Result<Value, Problem> {
-        let mut url = url::Url::parse(definition(p).api).unwrap().join(path).map_err(|_| Problem::unexpected())?;
+        let mut url = url::Url::parse(definition(p).api)
+            .unwrap()
+            .join(path)
+            .map_err(|_| Problem::unexpected())?;
         let pairs = query_pairs(query);
         if !pairs.is_empty() {
             url.query_pairs_mut().extend_pairs(pairs);
@@ -277,21 +329,36 @@ impl Services {
         if body.is_some() {
             headers.push(("content-type", "application/json".into()));
         }
-        let r = Request { post: body.is_some(), url: url.into(), headers, body: body.map(Value::to_string) };
+        let r = Request {
+            post: body.is_some(),
+            url: url.into(),
+            headers,
+            body: body.map(Value::to_string),
+        };
         request(&*self.app.http, r, p).await
     }
 
     pub async fn connect(&self, p: &str, code: &str) -> Result<(), Problem> {
         let redirect = self.config(p)?.redirect_uri;
-        let tokens = self.exchange(p, &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &redirect)]).await?;
+        let tokens = self
+            .exchange(
+                p,
+                &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &redirect)],
+            )
+            .await?;
         let access = tokens["access_token"].as_str().unwrap_or_default();
         let me = if p == "spotify" {
             self.call(p, "me", &json!({}), access, None).await?
         } else {
-            self.call(p, "channels", &json!({"part": "snippet", "mine": "true"}), access, None).await?["items"][0].take()
+            self.call(p, "channels", &json!({"part": "snippet", "mine": "true"}), access, None)
+                .await?["items"][0]
+                .take()
         };
         let Some(id) = text(&me["id"]) else {
-            return Err(Problem::new("Create a YouTube channel for this Google account, then reconnect.", 400));
+            return Err(Problem::new(
+                "Create a YouTube channel for this Google account, then reconnect.",
+                400,
+            ));
         };
         let identity = text(&me["account_id"]).unwrap_or(id);
         let current = self.account(p)?;
@@ -300,7 +367,10 @@ impl Services {
             (None, Some(a)) if a.identity == identity && !a.refresh.is_empty() => a.refresh,
             _ => return Err(Problem::new("Reconnect and grant offline access to continue.", 400)),
         };
-        let name = [&me["display_name"], &me["snippet"]["title"]].into_iter().find_map(text).unwrap_or(id);
+        let name = [&me["display_name"], &me["snippet"]["title"]]
+            .into_iter()
+            .find_map(text)
+            .unwrap_or(id);
         self.app.db.run(
             "INSERT OR REPLACE INTO accounts VALUES (?,?,?,?,?,?,?,?)",
             (&self.session, p, identity, name, access, refresh, expiry(&tokens), id),
@@ -313,20 +383,36 @@ impl Services {
         let key = format!("{}/{p}/{}", self.session, stale.identity);
         let lock = self.app.refreshes.lock().unwrap().entry(key).or_default().clone();
         let _held = lock.lock().await;
-        let a = self.account(p)?.filter(|a| a.identity == stale.identity).unwrap_or_else(|| stale.clone());
+        let a = self
+            .account(p)?
+            .filter(|a| a.identity == stale.identity)
+            .unwrap_or_else(|| stale.clone());
         if a.access != stale.access {
             return Ok(a.access); // another caller refreshed it while we waited
         }
-        let t = match self.exchange(p, &[("grant_type", "refresh_token"), ("refresh_token", &a.refresh)]).await {
+        let t = match self
+            .exchange(p, &[("grant_type", "refresh_token"), ("refresh_token", &a.refresh)])
+            .await
+        {
             Err(e) if e.reason == "invalid_grant" => {
-                return Err(Problem::new("Your authorization expired. Reconnect the same account, then resume.", 401));
+                return Err(Problem::new(
+                    "Your authorization expired. Reconnect the same account, then resume.",
+                    401,
+                ));
             }
             r => r?,
         };
         let access = t["access_token"].as_str().unwrap_or_default().to_string();
         self.app.db.run(
             "UPDATE accounts SET access=?,refresh=?,expires=? WHERE session=? AND provider=? AND identity=?",
-            (&access, text(&t["refresh_token"]).unwrap_or(&a.refresh), expiry(&t), &self.session, p, &a.identity),
+            (
+                &access,
+                text(&t["refresh_token"]).unwrap_or(&a.refresh),
+                expiry(&t),
+                &self.session,
+                p,
+                &a.identity,
+            ),
         )?;
         Ok(access)
     }
@@ -336,7 +422,11 @@ impl Services {
             let name = if p == "spotify" { "Spotify" } else { "YouTube Music" };
             return Err(Problem::new(format!("Reconnect {name} to continue."), 401));
         };
-        let token = if a.expires < now() + 30_000 { self.refresh(p, &a).await? } else { a.access.clone() };
+        let token = if a.expires < now() + 30_000 {
+            self.refresh(p, &a).await?
+        } else {
+            a.access.clone()
+        };
         match self.call(p, path, &query, &token, body.as_ref()).await {
             Err(e) if e.status == 401 => {
                 let fresh = Account { access: token, ..a };
@@ -388,7 +478,10 @@ pub fn match_video(title: &str, artists: &[Value], results: &[Value]) -> Option<
             continue;
         }
         let has = |ws: &[String], v: &str| ws.iter().any(|w| w == v);
-        if VERSIONS.iter().any(|v| has(&name, v) && !has(&title, v) && !artists.iter().any(|a| has(a, v))) {
+        if VERSIONS
+            .iter()
+            .any(|v| has(&name, v) && !has(&title, v) && !artists.iter().any(|a| has(a, v)))
+        {
             continue;
         }
         let score = title_cover + if has(&channel, "topic") { 0.5 } else { 0.0 } + if has(&name, "official") { 0.2 } else { 0.0 };

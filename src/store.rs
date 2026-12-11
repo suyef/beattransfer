@@ -87,12 +87,15 @@ impl Db {
         let rows = s.query_map(p, |r| {
             let mut o = Map::new();
             for (i, n) in names.iter().enumerate() {
-                o.insert(n.clone(), match r.get_ref(i)? {
-                    ValueRef::Null | ValueRef::Blob(_) => Value::Null,
-                    ValueRef::Integer(v) => v.into(),
-                    ValueRef::Real(v) => v.into(),
-                    ValueRef::Text(t) => String::from_utf8_lossy(t).into(),
-                });
+                o.insert(
+                    n.clone(),
+                    match r.get_ref(i)? {
+                        ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                        ValueRef::Integer(v) => v.into(),
+                        ValueRef::Real(v) => v.into(),
+                        ValueRef::Text(t) => String::from_utf8_lossy(t).into(),
+                    },
+                );
             }
             Ok(Value::Object(o))
         })?;

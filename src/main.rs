@@ -1,4 +1,4 @@
-use beattransfer::{router, store::Db, App};
+use beattransfer::{App, router, store::Db};
 use std::net::SocketAddr;
 
 #[tokio::main]
@@ -23,7 +23,9 @@ async fn main() {
         }
     });
     println!("BeatTransfer is ready at {}", app.origin);
-    axum::serve(listener, router(app).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+    axum::serve(listener, router(app).into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .unwrap();
 }
 
 unsafe extern "C" {

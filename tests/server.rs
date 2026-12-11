@@ -1,9 +1,9 @@
-use axum::body::{to_bytes, Body};
+use axum::body::{Body, to_bytes};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::Request as HttpRequest;
-use beattransfer::providers::{now, Fetched, Http, Request, Response, CLOCK_SHIFT};
-use beattransfer::{router, store::Db, App};
-use serde_json::{json, Value};
+use beattransfer::providers::{CLOCK_SHIFT, Fetched, Http, Request, Response, now};
+use beattransfer::{App, router, store::Db};
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,11 @@ struct Services {
 }
 
 fn reply(status: u16, body: Value) -> Option<Response> {
-    Some(Response { status, retry_after: None, body: body.to_string().into_bytes() })
+    Some(Response {
+        status,
+        retry_after: None,
+        body: body.to_string().into_bytes(),
+    })
 }
 
 struct Sim(Arc<Services>);
@@ -33,12 +37,18 @@ impl Http for Sim {
             let path = url::Url::parse(&r.url).unwrap().path().to_string();
             if path.ends_with("/token") {
                 this.token_calls.lock().unwrap().push(r);
-                return reply(200, json!({"access_token": "access", "refresh_token": "refresh", "expires_in": 3600}));
+                return reply(
+                    200,
+                    json!({"access_token": "access", "refresh_token": "refresh", "expires_in": 3600}),
+                );
             }
             assert!(r.headers.iter().any(|(k, v)| *k == "authorization" && v == "Bearer access"));
             let body: Value = r.body.as_deref().map(|b| serde_json::from_str(b).unwrap()).unwrap_or_default();
             match path.as_str() {
-                "/v1/me" => reply(200, json!({"id": "owner", "account_id": "stable-user", "display_name": "Source account"})),
+                "/v1/me" => reply(
+                    200,
+                    json!({"id": "owner", "account_id": "stable-user", "display_name": "Source account"}),
+                ),
                 p if p.ends_with("/channels") => reply(200, json!({"items": [{"id": "channel", "snippet": {"title": "Music account"}}]})),
                 p if p.ends_with("/me/playlists") => reply(
                     200,
@@ -48,19 +58,28 @@ impl Http for Sim {
                     200,
                     json!({"items": [{"item": {"type": "track", "name": "Song", "artists": [{"name": "Artist"}]}}], "total": 1, "next": null}),
                 ),
-                p if p.starts_with("/v1/playlists/") => reply(200, json!({"id": SOURCE, "name": "My mix", "snapshot_id": "snap", "items": {"total": 1}})),
+                p if p.starts_with("/v1/playlists/") => reply(
+                    200,
+                    json!({"id": SOURCE, "name": "My mix", "snapshot_id": "snap", "items": {"total": 1}}),
+                ),
                 p if p.ends_with("/search") => {
                     if !this.quota_used.swap(true, SeqCst) {
                         return reply(403, json!({"error": {"errors": [{"reason": "quotaExceeded"}]}}));
                     }
-                    reply(200, json!({"items": [{"id": {"videoId": "video"}, "snippet": {"title": "Song", "channelTitle": "Artist - Topic"}}]}))
+                    reply(
+                        200,
+                        json!({"items": [{"id": {"videoId": "video"}, "snippet": {"title": "Song", "channelTitle": "Artist - Topic"}}]}),
+                    )
                 }
                 p if p.ends_with("/playlists") => {
                     assert_eq!(body["status"]["privacyStatus"], "private");
                     reply(200, json!({"id": "dest"}))
                 }
                 p if p.ends_with("/playlistItems") => {
-                    this.inserted.lock().unwrap().push(body["snippet"]["resourceId"]["videoId"].as_str().unwrap().into());
+                    this.inserted
+                        .lock()
+                        .unwrap()
+                        .push(body["snippet"]["resourceId"]["videoId"].as_str().unwrap().into());
                     reply(200, json!({"id": "entry"}))
                 }
                 other => panic!("Unexpected {other}"),
@@ -90,7 +109,10 @@ impl Page {
 impl Browser {
     fn new(app: &Arc<App>) -> Browser {
         let peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
-        Browser { app: router(app.clone()).layer(MockConnectInfo(peer)), cookie: Mutex::default() }
+        Browser {
+            app: router(app.clone()).layer(MockConnectInfo(peer)),
+            cookie: Mutex::default(),
+        }
     }
 
     async fn visit(&self, method: &str, url: &str, body: Option<Value>, origin: &str) -> Page {
@@ -107,7 +129,11 @@ impl Browser {
             *self.cookie.lock().unwrap() = c.to_str().unwrap().split(';').next().unwrap().into();
         }
         let location = res.headers().get("location").map_or("", |l| l.to_str().unwrap()).to_string();
-        Page { status: res.status().as_u16(), location, body: to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec() }
+        Page {
+            status: res.status().as_u16(),
+            location,
+            body: to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec(),
+        }
     }
 
     async fn get(&self, url: &str) -> Page {
@@ -140,9 +166,21 @@ async fn connection_setup_oauth_playlist_selection_transfer_and_private_history(
     assert_eq!(visit.get("/.env").await.status, 404);
     assert_eq!(visit.get("/api/state").await.json()["accounts"]["spotify"]["name"], Value::Null);
     assert_eq!(visit.post("/api/jobs", json!({"source": SOURCE})).await.status, 401);
-    assert_eq!(visit.visit("POST", "/api/setup/spotify", None, "https://unrelated.example").await.status, 403);
+    assert_eq!(
+        visit
+            .visit("POST", "/api/setup/spotify", None, "https://unrelated.example")
+            .await
+            .status,
+        403
+    );
     for p in ["spotify", "youtube"] {
-        assert_eq!(visit.post(&format!("/api/setup/{p}"), json!({"client_id": "id", "client_secret": "secret"})).await.status, 200);
+        assert_eq!(
+            visit
+                .post(&format!("/api/setup/{p}"), json!({"client_id": "id", "client_secret": "secret"}))
+                .await
+                .status,
+            200
+        );
         let auth = url::Url::parse(&visit.get(&format!("/auth/{p}")).await.location).unwrap();
         let param = |k: &str| auth.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned()).unwrap();
         assert_eq!(param("redirect_uri"), format!("{ORIGIN}/auth/{p}/callback"));
@@ -153,11 +191,21 @@ async fn connection_setup_oauth_playlist_selection_transfer_and_private_history(
     }
     {
         let calls = sim.token_calls.lock().unwrap();
-        assert!(calls[0].headers.iter().any(|(k, v)| *k == "authorization" && v.starts_with("Basic ")));
-        let body: Vec<(String, String)> = url::form_urlencoded::parse(calls[1].body.as_deref().unwrap().as_bytes()).into_owned().collect();
+        assert!(
+            calls[0]
+                .headers
+                .iter()
+                .any(|(k, v)| *k == "authorization" && v.starts_with("Basic "))
+        );
+        let body: Vec<(String, String)> = url::form_urlencoded::parse(calls[1].body.as_deref().unwrap().as_bytes())
+            .into_owned()
+            .collect();
         assert!(body.contains(&("client_secret".into(), "secret".into())));
     }
-    assert_eq!(visit.get("/api/playlists").await.json()["items"], json!([{"id": SOURCE, "name": "My mix", "total": 1}]));
+    assert_eq!(
+        visit.get("/api/playlists").await.json()["items"],
+        json!([{"id": SOURCE, "name": "My mix", "total": 1}])
+    );
     assert_eq!(visit.post("/api/jobs", json!({"source": SOURCE})).await.status, 201);
 
     let job = visit.job_until("waiting").await;
@@ -170,5 +218,11 @@ async fn connection_setup_oauth_playlist_selection_transfer_and_private_history(
     assert_eq!(job["parts"][0]["playlist"], "dest");
     assert_eq!(*sim.inserted.lock().unwrap(), ["video"]);
     assert_eq!(other.get("/api/state").await.json()["jobs"], json!([]));
-    assert_eq!(other.get(&format!("/api/jobs/{}/skipped", job["id"].as_str().unwrap())).await.status, 404);
+    assert_eq!(
+        other
+            .get(&format!("/api/jobs/{}/skipped", job["id"].as_str().unwrap()))
+            .await
+            .status,
+        404
+    );
 }

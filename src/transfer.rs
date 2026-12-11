@@ -1,6 +1,6 @@
-use crate::providers::{match_video, Problem, Services};
+use crate::providers::{Problem, Services, match_video};
 use crate::store::Db;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::future::Future;
 
 /// What the transfer engine needs from the providers; tests supply a simulation.
@@ -85,7 +85,10 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
     let id = job.id.as_str();
     let call = async |provider: &str, expected: &Option<String>, path: String, query: Value, body: Option<Value>| {
         if service.identity(provider)? != *expected {
-            return Err(Problem::new("Reconnect the accounts originally used for this transfer, then resume.", 401));
+            return Err(Problem::new(
+                "Reconnect the accounts originally used for this transfer, then resume.",
+                401,
+            ));
         }
         service.api(provider, &path, query, body).await
     };
@@ -107,46 +110,67 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
             let check = spotify(format!("playlists/{}", job.source), json!({"fields": "snapshot_id"})).await?;
             let snapshot = check["snapshot_id"].as_str().map(String::from);
             if snapshot != job.snapshot {
-                return db.atomic(|c| {
-                    c.execute("DELETE FROM tracks WHERE job=?", [id])?;
-                    c.execute("UPDATE jobs SET loaded=0,snapshot=? WHERE id=?", (snapshot, id))
-                }).map(drop);
+                return db
+                    .atomic(|c| {
+                        c.execute("DELETE FROM tracks WHERE job=?", [id])?;
+                        c.execute("UPDATE jobs SET loaded=0,snapshot=? WHERE id=?", (snapshot, id))
+                    })
+                    .map(drop);
             }
         }
-        return db.atomic(|c| {
-            let mut insert = c.prepare_cached("INSERT INTO tracks (job,pos,title,artists,reason,spotify_id) VALUES (?,?,?,?,?,?)")?;
-            for (i, entry) in items.iter().enumerate() {
-                let track = [&entry["item"], &entry["track"]].into_iter().find(|t| truthy(t));
-                let reason = match track {
-                    None => Some("Unavailable on Spotify"),
-                    Some(t) if truthy(&entry["is_local"]) || truthy(&t["is_local"]) => Some("Local file"),
-                    Some(t) if t["type"] != "track" => Some("Not a music track"),
-                    _ => None,
-                };
-                let t = track.unwrap_or(&Value::Null);
-                let artists: Vec<Value> = t["artists"].as_array().into_iter().flatten().map(|a| a["name"].clone()).collect();
-                let title = t["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Unavailable track");
-                let spotify_id = t["id"].as_str();
-                insert.execute((id, job.loaded + i as i64, title, Value::from(artists).to_string(), reason, spotify_id))?;
-            }
-            let loaded = job.loaded + items.len() as i64;
-            let total = if next { page["total"].as_i64().unwrap_or(0) } else { loaded };
-            c.execute(
-                "UPDATE jobs SET loaded=?,total=?,stage=? WHERE id=?",
-                (loaded, total, if next { "read" } else { "write" }, id),
-            )
-        }).map(drop);
+        return db
+            .atomic(|c| {
+                let mut insert = c.prepare_cached("INSERT INTO tracks (job,pos,title,artists,reason,spotify_id) VALUES (?,?,?,?,?,?)")?;
+                for (i, entry) in items.iter().enumerate() {
+                    let track = [&entry["item"], &entry["track"]].into_iter().find(|t| truthy(t));
+                    let reason = match track {
+                        None => Some("Unavailable on Spotify"),
+                        Some(t) if truthy(&entry["is_local"]) || truthy(&t["is_local"]) => Some("Local file"),
+                        Some(t) if t["type"] != "track" => Some("Not a music track"),
+                        _ => None,
+                    };
+                    let t = track.unwrap_or(&Value::Null);
+                    let artists: Vec<Value> = t["artists"].as_array().into_iter().flatten().map(|a| a["name"].clone()).collect();
+                    let title = t["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Unavailable track");
+                    let spotify_id = t["id"].as_str();
+                    insert.execute((
+                        id,
+                        job.loaded + i as i64,
+                        title,
+                        Value::from(artists).to_string(),
+                        reason,
+                        spotify_id,
+                    ))?;
+                }
+                let loaded = job.loaded + items.len() as i64;
+                let total = if next { page["total"].as_i64().unwrap_or(0) } else { loaded };
+                c.execute(
+                    "UPDATE jobs SET loaded=?,total=?,stage=? WHERE id=?",
+                    (loaded, total, if next { "read" } else { "write" }, id),
+                )
+            })
+            .map(drop);
     }
 
     let part_sql = "SELECT num,playlist,amount,creating FROM parts WHERE job=? ORDER BY num DESC LIMIT 1";
     let part = db.get(part_sql, [id], |r| {
-        Ok(Part { num: r.get(0)?, playlist: r.get(1)?, amount: r.get(2)?, creating: r.get::<_, i64>(3)? != 0 })
+        Ok(Part {
+            num: r.get(0)?,
+            playlist: r.get(1)?,
+            amount: r.get(2)?,
+            creating: r.get::<_, i64>(3)? != 0,
+        })
     })?;
     let mut part = match part {
         Some(p) => p,
         None => {
             db.run("INSERT INTO parts (job,num) VALUES (?,1)", [id])?;
-            Part { num: 1, playlist: None, amount: 0, creating: false }
+            Part {
+                num: 1,
+                playlist: None,
+                amount: 0,
+                creating: false,
+            }
         }
     };
     if job.cursor == job.loaded && part.playlist.is_some() {
@@ -169,7 +193,10 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
     )?;
     let skip = |reason: &str| {
         db.atomic(|c| {
-            c.execute("UPDATE tracks SET reason=?,writing=0 WHERE job=? AND pos=?", (reason, id, job.cursor))?;
+            c.execute(
+                "UPDATE tracks SET reason=?,writing=0 WHERE job=? AND pos=?",
+                (reason, id, job.cursor),
+            )?;
             c.execute("UPDATE jobs SET cursor=cursor+1,skipped=skipped+1 WHERE id=?", [id])
         })
         .map(drop)
@@ -188,12 +215,22 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
         }
         if t.video.is_none() {
             let artists: Vec<Value> = serde_json::from_str(&t.artists).unwrap_or_default();
-            let names: Vec<String> = artists.iter().map(|a| a.as_str().map_or_else(|| a.to_string(), String::from)).collect();
+            let names: Vec<String> = artists
+                .iter()
+                .map(|a| a.as_str().map_or_else(|| a.to_string(), String::from))
+                .collect();
             let q = format!("{} {}", t.title, names.join(" "));
-            let hits = youtube("search", json!({"part": "snippet", "type": "video", "videoCategoryId": "10", "q": q, "maxResults": 8}), None).await?;
+            let hits = youtube(
+                "search",
+                json!({"part": "snippet", "type": "video", "videoCategoryId": "10", "q": q, "maxResults": 8}),
+                None,
+            )
+            .await?;
             t.video = match_video(&t.title, &artists, hits["items"].as_array().map_or(&[], Vec::as_slice));
         }
-        let Some(video) = &t.video else { return skip("No confident music match") };
+        let Some(video) = &t.video else {
+            return skip("No confident music match");
+        };
         db.run("UPDATE tracks SET video=? WHERE job=? AND pos=?", (video, id, job.cursor))?;
     }
 
@@ -203,8 +240,16 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
         if part.creating {
             let mut token = String::new();
             loop {
-                let page = youtube("playlists", json!({"part": "snippet", "mine": true, "maxResults": 50, "pageToken": token}), None).await?;
-                part.playlist = page["items"].as_array().into_iter().flatten()
+                let page = youtube(
+                    "playlists",
+                    json!({"part": "snippet", "mine": true, "maxResults": 50, "pageToken": token}),
+                    None,
+                )
+                .await?;
+                part.playlist = page["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
                     .find(|p| p["snippet"]["description"] == marker.as_str())
                     .and_then(|p| p["id"].as_str().map(String::from));
                 token = page["nextPageToken"].as_str().unwrap_or_default().to_string();
@@ -215,7 +260,11 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
         }
         if part.playlist.is_none() {
             db.run("UPDATE parts SET creating=1 WHERE job=? AND num=?", (id, part.num))?;
-            let suffix = if part.num == 1 { String::new() } else { format!(" (Part {})", part.num) };
+            let suffix = if part.num == 1 {
+                String::new()
+            } else {
+                format!(" (Part {})", part.num)
+            };
             let name = job.name.replace(['<', '>'], "");
             let name = Some(name.trim()).filter(|n| !n.is_empty()).unwrap_or("Spotify playlist");
             let title: String = name.chars().take(140 - suffix.chars().count()).chain(suffix.chars()).collect();
@@ -223,7 +272,10 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
             let created = youtube("playlists", json!({"part": "snippet,status"}), Some(body)).await?;
             part.playlist = created["id"].as_str().map(String::from);
         }
-        db.run("UPDATE parts SET playlist=?,creating=0 WHERE job=? AND num=?", (&part.playlist, id, part.num))?;
+        db.run(
+            "UPDATE parts SET playlist=?,creating=0 WHERE job=? AND num=?",
+            (&part.playlist, id, part.num),
+        )?;
         return Ok(());
     };
     let track = track.ok_or_else(Problem::unexpected)?;
@@ -248,7 +300,12 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
                     None,
                 )
                 .await?;
-                if page["items"].as_array().into_iter().flatten().any(|i| i["snippet"]["position"] == part.amount) {
+                if page["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|i| i["snippet"]["position"] == part.amount)
+                {
                     return added();
                 }
                 token = page["nextPageToken"].as_str().unwrap_or_default().to_string();
@@ -258,7 +315,10 @@ pub async fn advance(db: &Db, job: &Job, service: &impl Service) -> Result<(), P
             }
         }
         if count != Some(part.amount) {
-            return Err(Problem::new("The destination playlist changed. Restore its previous order and contents, then resume.", 400));
+            return Err(Problem::new(
+                "The destination playlist changed. Restore its previous order and contents, then resume.",
+                400,
+            ));
         }
     }
     db.run("UPDATE tracks SET writing=1 WHERE job=? AND pos=?", (id, job.cursor))?;

@@ -2,19 +2,19 @@ pub mod providers;
 pub mod store;
 pub mod transfer;
 
-use axum::body::{to_bytes, Body};
+use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
-use providers::{now, Http, Problem, Services};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use providers::{Http, Problem, Services, now};
 use rand::RngCore;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use store::Db;
-use transfer::{advance, Job};
+use transfer::{Job, advance};
 
 const PROVIDERS: [&str; 2] = ["spotify", "youtube"];
 const FILES: [(&str, &str, &[u8]); 7] = [
@@ -27,7 +27,16 @@ const FILES: [(&str, &str, &[u8]); 7] = [
     ("/FONT-LICENSE.txt", "text/plain", include_bytes!("../public/FONT-LICENSE.txt")),
 ];
 /// encodeURIComponent: everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ) is escaped.
-const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'!').remove(b'~').remove(b'*').remove(b'\'').remove(b'(').remove(b')');
+const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
 
 pub struct App {
     pub db: Db,
@@ -40,11 +49,20 @@ pub struct App {
 impl App {
     pub fn new(db: Db, origin: &str, http: Box<dyn Http>) -> Arc<App> {
         let origin = url::Url::parse(origin).expect("APP_ORIGIN").origin().ascii_serialization();
-        Arc::new(App { db, origin, http, active: Mutex::default(), refreshes: Mutex::default() })
+        Arc::new(App {
+            db,
+            origin,
+            http,
+            active: Mutex::default(),
+            refreshes: Mutex::default(),
+        })
     }
 
     fn services(self: &Arc<Self>, session: &str) -> Services {
-        Services { app: self.clone(), session: session.into() }
+        Services {
+            app: self.clone(),
+            session: session.into(),
+        }
     }
 
     fn job(&self, id: &str) -> Result<Option<Job>, Problem> {
@@ -67,16 +85,26 @@ impl App {
             tokio::task::yield_now().await;
         }
         if let Err(e) = result {
-            let message = if e.known { e.message.as_str() } else { "An unexpected response interrupted the transfer. Resume to try again." };
+            let message = if e.known {
+                e.message.as_str()
+            } else {
+                "An unexpected response interrupted the transfer. Resume to try again."
+            };
             let (status, at) = if e.wait > 0 { ("waiting", now() + e.wait) } else { ("paused", 0) };
-            let _ = self.db.run("UPDATE jobs SET status=?,retry_at=?,message=? WHERE id=?", (status, at, message, &id));
+            let _ = self.db.run(
+                "UPDATE jobs SET status=?,retry_at=?,message=? WHERE id=?",
+                (status, at, message, &id),
+            );
         }
         self.active.lock().unwrap().remove(&id);
     }
 
     /// Resumes jobs whose wait is over and starts a runner for every running job.
     pub fn wake(self: &Arc<Self>) {
-        let _ = self.db.run("UPDATE jobs SET status='running',message='' WHERE status='waiting' AND retry_at<=?", [now()]);
+        let _ = self.db.run(
+            "UPDATE jobs SET status='running',message='' WHERE status='waiting' AND retry_at<=?",
+            [now()],
+        );
         for id in self.db.json("SELECT id FROM jobs WHERE status='running'", []).unwrap_or_default() {
             tokio::spawn(self.clone().run(id["id"].as_str().unwrap_or_default().into()));
         }
@@ -88,7 +116,13 @@ impl App {
             [session],
         )?;
         for j in &mut jobs {
-            j["parts"] = self.db.json("SELECT num,playlist FROM parts WHERE job=? AND playlist IS NOT NULL ORDER BY num", [j["id"].as_str()])?.into();
+            j["parts"] = self
+                .db
+                .json(
+                    "SELECT num,playlist FROM parts WHERE job=? AND playlist IS NOT NULL ORDER BY num",
+                    [j["id"].as_str()],
+                )?
+                .into();
         }
         Ok(jobs)
     }
@@ -139,7 +173,11 @@ fn js_trim(s: &str) -> &str {
 
 async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request) -> Response {
     let mut res = route(&app, peer, req).await.unwrap_or_else(|e| {
-        let (status, message) = if e.known { (e.status, e.message) } else { (500, "The request could not be completed.".into()) };
+        let (status, message) = if e.known {
+            (e.status, e.message)
+        } else {
+            (500, "The request could not be completed.".into())
+        };
         json_response(status, &json!({ "error": message }))
     });
     let h = res.headers_mut();
@@ -156,12 +194,14 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<Sock
 async fn route(app: &Arc<App>, peer: SocketAddr, req: Request) -> Result<Response, Problem> {
     let (parts, body) = req.into_parts();
     let (method, path) = (parts.method.clone(), parts.uri.path().to_string());
-    let query: HashMap<String, String> = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes()).into_owned().collect();
+    let query: HashMap<String, String> = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+        .into_owned()
+        .collect();
     let header = |name: header::HeaderName| parts.headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if method == Method::GET {
-        if let Some((_, kind, bytes)) = FILES.iter().find(|f| f.0 == path) {
-            return Ok(([(header::CONTENT_TYPE, *kind)], *bytes).into_response());
-        }
+    if method == Method::GET
+        && let Some((_, kind, bytes)) = FILES.iter().find(|f| f.0 == path)
+    {
+        return Ok(([(header::CONTENT_TYPE, *kind)], *bytes).into_response());
     }
     if !path.starts_with("/api/") && !path.starts_with("/auth/") {
         return Err(Problem::new("Page not found.", 404));
@@ -184,11 +224,12 @@ async fn route(app: &Arc<App>, peer: SocketAddr, req: Request) -> Result<Respons
     if fresh {
         app.db.run("INSERT INTO sessions VALUES (?)", [&session])?;
     }
-    let mut res = dispatch(app, &session, peer, &method, &path, &query, &header(header::HOST).to_string(), body).await?;
+    let mut res = dispatch(app, &session, peer, &method, &path, &query, header(header::HOST), body).await?;
     if fresh {
         let secure = if origin.starts_with("https:") { "; Secure" } else { "" };
         let cookie = format!("bt_session={session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000{secure}");
-        res.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        res.headers_mut()
+            .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
     }
     Ok(res)
 }
@@ -213,42 +254,61 @@ async fn dispatch(
     if path == "/api/state" && get {
         let mut accounts = serde_json::Map::new();
         for p in PROVIDERS {
-            let editable = local_setup && app.db.get("SELECT 1 FROM app_keys WHERE session=? AND provider=?", (session, p), |_| Ok(()))?.is_some();
+            let editable = local_setup
+                && app
+                    .db
+                    .get("SELECT 1 FROM app_keys WHERE session=? AND provider=?", (session, p), |_| Ok(()))?
+                    .is_some();
             let name = svc.account(p)?.and_then(|a| a.name).filter(|n| !n.is_empty());
-            accounts.insert(p.into(), json!({ "name": name, "configured": svc.configured(p)?, "callback": svc.config(p)?.redirect_uri, "editable": editable }));
+            accounts.insert(
+                p.into(),
+                json!({ "name": name, "configured": svc.configured(p)?, "callback": svc.config(p)?.redirect_uri, "editable": editable }),
+            );
         }
-        return Ok(json_response(200, &json!({ "accounts": accounts, "jobs": app.jobs_for(session)?, "localSetup": local_setup })));
+        return Ok(json_response(
+            200,
+            &json!({ "accounts": accounts, "jobs": app.jobs_for(session)?, "localSetup": local_setup }),
+        ));
     }
-    if let Some(p) = path.strip_prefix("/api/setup/").filter(|p| PROVIDERS.contains(p)) {
-        if post {
-            if !local_setup {
-                return Err(Problem::new("Configure credentials on the server.", 403));
-            }
-            let data = payload(body).await?;
-            let fields = [&data["client_id"], &data["client_secret"]].map(|v| v.as_str().filter(|s| !js_trim(s).is_empty() && s.encode_utf16().count() <= 1024));
-            let [Some(id), Some(secret)] = fields else {
-                return Err(Problem::new("Enter the client ID and client secret.", 400));
-            };
-            app.db.run("INSERT OR REPLACE INTO app_keys VALUES (?,?,?,?)", (session, p, js_trim(id), js_trim(secret)))?;
-            return Ok(json_response(200, &json!({ "ready": true })));
+    if let Some(p) = path.strip_prefix("/api/setup/").filter(|p| PROVIDERS.contains(p))
+        && post
+    {
+        if !local_setup {
+            return Err(Problem::new("Configure credentials on the server.", 403));
         }
+        let data = payload(body).await?;
+        let fields = [&data["client_id"], &data["client_secret"]]
+            .map(|v| v.as_str().filter(|s| !js_trim(s).is_empty() && s.encode_utf16().count() <= 1024));
+        let [Some(id), Some(secret)] = fields else {
+            return Err(Problem::new("Enter the client ID and client secret.", 400));
+        };
+        app.db.run(
+            "INSERT OR REPLACE INTO app_keys VALUES (?,?,?,?)",
+            (session, p, js_trim(id), js_trim(secret)),
+        )?;
+        return Ok(json_response(200, &json!({ "ready": true })));
     }
     if let Some(rest) = path.strip_prefix("/auth/").filter(|_| get) {
         let (p, callback) = rest.strip_suffix("/callback").map_or((rest, false), |p| (p, true));
         if PROVIDERS.contains(&p) {
             if !callback {
-                if host != origin_url.host_str().unwrap_or("").to_string() + &origin_url.port().map(|p| format!(":{p}")).unwrap_or_default() {
+                if host != origin_url.host_str().unwrap_or("").to_string() + &origin_url.port().map(|p| format!(":{p}")).unwrap_or_default()
+                {
                     return Ok(redirect(&format!("{}{path}", app.origin)));
                 }
                 let mut b = [0u8; 32];
                 rand::rng().fill_bytes(&mut b);
                 let state: String = b.iter().map(|x| format!("{x:02x}")).collect();
                 app.db.run("DELETE FROM pending_auth WHERE expires<?", [now()])?;
-                app.db.run("INSERT INTO pending_auth VALUES (?,?,?,?)", (&state, session, p, now() + 600_000))?;
+                app.db
+                    .run("INSERT INTO pending_auth VALUES (?,?,?,?)", (&state, session, p, now() + 600_000))?;
                 return Ok(redirect(&svc.authorize(p, &state)?));
             }
             let state = query.get("state");
-            let valid = app.db.run("DELETE FROM pending_auth WHERE session=? AND provider=? AND state=? AND expires>?", (session, p, state, now()))?;
+            let valid = app.db.run(
+                "DELETE FROM pending_auth WHERE session=? AND provider=? AND state=? AND expires>?",
+                (session, p, state, now()),
+            )?;
             if valid == 0 {
                 return Ok(notice("This sign-in link expired. Connect again."));
             }
@@ -264,11 +324,17 @@ async fn dispatch(
     }
     if path == "/api/playlists" && get {
         let offset = query.get("offset").map(String::as_str).unwrap_or("0");
-        let offset: i64 = if offset.is_empty() { 0 } else { offset.trim().parse().map_err(|_| Problem::new("Invalid page.", 400))? };
+        let offset: i64 = if offset.is_empty() {
+            0
+        } else {
+            offset.trim().parse().map_err(|_| Problem::new("Invalid page.", 400))?
+        };
         if !(0..=9_007_199_254_740_991).contains(&offset) {
             return Err(Problem::new("Invalid page.", 400));
         }
-        let page = svc.api("spotify", "me/playlists", json!({ "limit": 50, "offset": offset }), None).await?;
+        let page = svc
+            .api("spotify", "me/playlists", json!({ "limit": 50, "offset": offset }), None)
+            .await?;
         let account = svc.account("spotify")?.ok_or_else(Problem::unexpected)?;
         let me = account.profile_id.filter(|s| !s.is_empty()).unwrap_or(account.identity);
         let raw = page["items"].as_array().ok_or_else(Problem::unexpected)?;
@@ -276,27 +342,46 @@ async fn dispatch(
             .iter()
             .filter(|p| p.is_object() && (p["owner"]["id"] == me.as_str() || p["collaborative"] == true))
             .map(|p| {
-                let total = [&p["items"]["total"], &p["tracks"]["total"]].into_iter().find(|t| !t.is_null()).cloned().unwrap_or(Value::Null);
+                let total = [&p["items"]["total"], &p["tracks"]["total"]]
+                    .into_iter()
+                    .find(|t| !t.is_null())
+                    .cloned()
+                    .unwrap_or(Value::Null);
                 json!({ "id": p["id"], "name": p["name"], "total": total })
             })
             .collect();
         let next = page["next"].as_str().is_some_and(|s| !s.is_empty()) && !raw.is_empty();
-        return Ok(json_response(200, &json!({ "items": items, "next": next.then(|| offset + raw.len() as i64) })));
+        return Ok(json_response(
+            200,
+            &json!({ "items": items, "next": next.then(|| offset + raw.len() as i64) }),
+        ));
     }
     if path == "/api/jobs" && post {
         let data = payload(body).await?;
-        let source = data["source"].as_str().filter(|s| s.len() == 22 && s.bytes().all(|b| b.is_ascii_alphanumeric()));
-        let Some(source) = source else { return Err(Problem::new("Choose a Spotify playlist.", 400)) };
+        let source = data["source"]
+            .as_str()
+            .filter(|s| s.len() == 22 && s.bytes().all(|b| b.is_ascii_alphanumeric()));
+        let Some(source) = source else {
+            return Err(Problem::new("Choose a Spotify playlist.", 400));
+        };
         let accounts = PROVIDERS.map(|p| svc.account(p).map(|a| a.map(|a| a.identity).filter(|i| !i.is_empty())));
         let [Some(spotify_user), Some(youtube_user)] = [accounts[0].clone()?, accounts[1].clone()?] else {
             return Err(Problem::new("Connect both accounts first.", 401));
         };
-        let existing = || app.db.get("SELECT id FROM jobs WHERE session=? AND source=? AND status!='complete'", (session, source), |r| r.get::<_, String>(0));
+        let existing = || {
+            app.db.get(
+                "SELECT id FROM jobs WHERE session=? AND source=? AND status!='complete'",
+                (session, source),
+                |r| r.get::<_, String>(0),
+            )
+        };
         if let Some(id) = existing()? {
             return Ok(json_response(200, &json!({ "id": id })));
         }
         let fields = "id,name,snapshot_id,items(total),owner(id),collaborative";
-        let info = svc.api("spotify", &format!("playlists/{source}"), json!({ "fields": fields }), None).await?;
+        let info = svc
+            .api("spotify", &format!("playlists/{source}"), json!({ "fields": fields }), None)
+            .await?;
         if let Some(id) = existing()? {
             return Ok(json_response(200, &json!({ "id": id })));
         }
@@ -308,26 +393,36 @@ async fn dispatch(
         tokio::spawn(app.clone().run(id.clone()));
         return Ok(json_response(201, &json!({ "id": id })));
     }
-    if let Some((id, action)) = path.strip_prefix("/api/jobs/").and_then(|r| r.split_once('/')) {
-        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') && ["resume", "skipped"].contains(&action) {
-            let job = app.db.get("SELECT id,status,cursor FROM jobs WHERE id=? AND session=?", (id, session), |r| {
+    if let Some((id, action)) = path.strip_prefix("/api/jobs/").and_then(|r| r.split_once('/'))
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && ["resume", "skipped"].contains(&action)
+    {
+        let job = app
+            .db
+            .get("SELECT id,status,cursor FROM jobs WHERE id=? AND session=?", (id, session), |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
             })?;
-            let Some((id, status, cursor)) = job else { return Err(Problem::new("Transfer not found.", 404)) };
-            if action == "resume" && post {
-                if status == "paused" {
-                    app.db.run("UPDATE jobs SET status='running',retry_at=0,message='' WHERE id=?", [&id])?;
-                    tokio::spawn(app.clone().run(id.clone()));
-                }
-                return Ok(json_response(200, &json!({ "id": id })));
+        let Some((id, status, cursor)) = job else {
+            return Err(Problem::new("Transfer not found.", 404));
+        };
+        if action == "resume" && post {
+            if status == "paused" {
+                app.db
+                    .run("UPDATE jobs SET status='running',retry_at=0,message='' WHERE id=?", [&id])?;
+                tokio::spawn(app.clone().run(id.clone()));
             }
-            if action == "skipped" && get {
-                let mut rows = app.db.json("SELECT pos,title,artists,reason FROM tracks WHERE job=? AND reason IS NOT NULL AND pos<? ORDER BY pos", (&id, cursor))?;
-                for r in &mut rows {
-                    r["artists"] = serde_json::from_str(r["artists"].as_str().unwrap_or("[]")).unwrap_or_default();
-                }
-                return Ok(json_response(200, &Value::from(rows)));
+            return Ok(json_response(200, &json!({ "id": id })));
+        }
+        if action == "skipped" && get {
+            let mut rows = app.db.json(
+                "SELECT pos,title,artists,reason FROM tracks WHERE job=? AND reason IS NOT NULL AND pos<? ORDER BY pos",
+                (&id, cursor),
+            )?;
+            for r in &mut rows {
+                r["artists"] = serde_json::from_str(r["artists"].as_str().unwrap_or("[]")).unwrap_or_default();
             }
+            return Ok(json_response(200, &Value::from(rows)));
         }
     }
     Err(Problem::new("Page not found.", 404))
