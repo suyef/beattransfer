@@ -4,11 +4,13 @@ Transfer a Spotify playlist to a private playlist in YouTube Music. The site use
 
 ## Run locally
 
-Use Node.js 24.2 or newer. The app uses Node’s built-in SQLite module and has no package installation or build step.
+BeatTransfer is a single Rust binary with SQLite and the web page built in. Install [Rust](https://rustup.rs), then:
 
 ```sh
-npm start
+cargo run --release
 ```
+
+`PORT`, `HOST`, `APP_ORIGIN` and `DATA_FILE` work as before, and an existing `.data/beattransfer.sqlite` from the Node version opens unchanged.
 
 Open **http://127.0.0.1:3000**. Choose **Connect Spotify** and **Connect YouTube Music** to configure the apps and sign in. The loopback setup forms save your OAuth app credentials on this computer for this browser session.
 
@@ -33,7 +35,19 @@ SQLite stores OAuth tokens, locally entered client secrets and progress in `.dat
 ## Verify
 
 ```sh
-npm test
+cargo test
 ```
 
 The tests use simulated service responses. They cover OAuth state and session isolation, a 10,001-entry playlist, destination rollover, restart recovery, ambiguous writes, quotas, duplicates and unmatched tracks.
+
+## Performance
+
+Measured against the Node version (`master`, Node 24.19) on the same machine; reproduce with the scripts in `bench/`.
+
+| What | Node | Rust |
+|---|---|---|
+| 10,001-track simulated transfer (`examples/engine.rs`, `bench/engine.mjs`) | 2,117 ms | 453 ms |
+| `GET /api/state`, 20 transfers, 32 clients (`bench/http.sh`) | 921 req/s, p99 71 ms | 3,063 req/s, p99 12 ms (one thread) |
+| Peak memory under that load | 206 MB | 8.8 MB |
+
+A real transfer is paced by YouTube’s daily quota, so it does not finish sooner; the server does less work per step and per request.
